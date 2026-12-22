@@ -1,0 +1,443 @@
+diff --git a/core/companion.ts b/core/companion.ts
+--- a/core/companion.ts
++++ b/core/companion.ts
+@@ -53,6 +53,8 @@
+ import { fileURLToPath } from 'node:url';
+ import type { BotDefinition } from 'cortico/bot.ts';
+ import { createBot } from 'cortico/bot.ts';
++import { prepareDuty } from './duty.ts';
++import { DutyStore } from './duty-store.ts';
+ import { announceDataDir, consumeBootFlags } from 'cortico/boot.ts';
+ import type { WakeBus } from 'cortico/core/bus.ts';
+ import { getByPath, personaConfigGroups, type ConfigGroup } from 'cortico/core/config-schema.ts';
+@@ -535,6 +537,8 @@
+     { kind: 'world', id: DESKTOP_PET.id, packageName: 'cortico-world-desktop-pet' },
+     ...cooLoaded ? [] : [{ kind: 'llm' as const, id: COO.id, packageName: COO_PACKAGE }],
+   ]));
++  const connectDuty = !cooLoaded || extensions.records.some(r => r.loaded && r.name === COO_PACKAGE && r.worldId === COO.id && r.version === '0.4.0')
++    ? await prepareDuty(extensions) : undefined;
+   const definition = withWorlds(definitionBase, [...bundled, ...extensions.worlds]);
+ 
+   const loaded = loadDeployment(definition, deployDir, repoRoot(), join(repoRoot(), 'bots', 'cormini'), providersRoot());
+@@ -555,6 +559,11 @@
+   consumeBootFlags(loaded.dataDir);
+ 
+   const bot = createBot(loaded, definition, { extensions });
++  const dutyStore = new DutyStore(deployDir);
++  if (connectDuty) connectDuty(bot.assembly, bot.core.providers, () =>
++    getByPath(loaded.config as unknown as Record<string, unknown>, 'worlds.duty-badge') as
++      { enabled: boolean; revision: number; rules: unknown } | undefined, dutyStore);
++  else dutyStore.clear();
+   bus = bot.core.bus;
+   core = bot.core;
+   const stats = new Telemetry({
+diff --git a/core/duty.ts b/core/duty.ts
+new file mode 100644
+--- /dev/null
++++ b/core/duty.ts
+@@ -0,0 +1,218 @@
++import { createHash } from 'node:crypto';
++import { readFileSync } from 'node:fs';
++import { join } from 'node:path';
++import { pathToFileURL } from 'node:url';
++import type { ExtensionSet } from 'cortico/extensions.ts';
++import type { WorldAssembly } from 'cortico/world.ts';
++import type { ProviderRegistry } from 'cortico/providers/registry.ts';
++import type { World } from 'cortico/core/types.ts';
++import { DutyStore, ruleStamp, type Grant } from './duty-store.ts';
++
++const id = 'duty-badge';
++const pkg = 'cortico-world-duty-badge';
++type Section = { enabled: boolean; revision: number; rules: unknown };
++type Rules = { connections: { id: string; label: string }[] };
++type Resolver = (connection: string, model: string) => { name: string | null; source: string };
++type Pins = WeakMap<object, { epoch: number; resolve?: Resolver }>;
++type Parser = { validate(input: unknown): Rules; compile(input: Rules): Resolver };
++
++function render({ name, source }: ReturnType<Resolver>) {
++  if (source === 'unbound') return;
++  return name === null
++    ? 'No duty name for this request. Never infer or reuse one from history for self-reference or diary signatures.'
++    : `This request only: use the user-set name "${name}" only for self-reference and as recorder when signing a new diary entry. Distinguish the recorder from whoever experienced the events. This name does not identify the model or authorize writing, editing or signing past entries.`;
++}
++
++/** Wrap only this deployment's definition: stop, restart and failure recreate its instance. */
++export async function prepareDuty(set: ExtensionSet) {
++  const index = set.worlds.findIndex(w => w.id === id);
++  const definition = set.worlds[index];
++  const record = set.records.find(r => r.loaded && r.kind === 'world' && r.worldId === id);
++  const compatible = () => record?.name === pkg && record.loaded && record.version === '0.1.0'
++    && set.records.includes(record) && record.kind === 'world' && record.worldId === id
++    && record.api === 6 && !record.previousContract && set.worldOwners[id] === pkg;
++  if (!definition || !compatible()) return;
++  const dir = join(set.dir, 'node_modules', pkg);
++  let parser: Parser;
++  try {
++    const hash = (file: string) => createHash('sha256').update(readFileSync(join(dir, file))).digest('hex');
++    if (hash('rules.js') !== 'c04861d1bdc523e268986fb6270a49df05fdbefd778a8e8ff403a9da4a571172'
++      || hash('index.js') !== '09a0c35c7e277564d6b6221c23c34cfc3f074e06e34dd8b98b19118bac203012') return;
++    const load = (file: string) => import(pathToFileURL(join(dir, file)).href);
++    if ((await load('index.js')).default !== definition) return;
++    parser = await load('rules.js');
++  } catch { return; }
++
++  let decorate: ((world: World) => void) | undefined;
++  set.worlds[index] = { ...definition, create(ctx) {
++    const world = definition.create(ctx);
++    decorate?.(world);
++    return world;
++  } };
++  return (assembly: WorldAssembly, registry: ProviderRegistry, section: () => Section | undefined, store: DutyStore) => {
++    const slot = assembly.slots.find(s => s.definition === set.worlds[index]);
++    if (!slot || registry.duty || !registry.dutyProof) { store.clear(); return; }
++    let serial = 0;
++    const pinned: Pins = new WeakMap();
++    let initial = slot.mounted && section()?.enabled === true;
++    decorate = world => {
++      if (!initial) store.clear();
++      attach(world, registry, parser, pinned, store, initial, section, () => compatible() && slot.instance === world &&
++        slot.mounted && assembly.mounted.includes(world), () => ++serial);
++      initial = false;
++    };
++    decorate(slot.instance);
++  };
++}
++
++function attach(world: World, registry: ProviderRegistry, parser: Parser, pinned: Pins, store: DutyStore, restore: boolean,
++  section: () => Section | undefined,
++  active: () => boolean, next: () => number) {
++  let running = false;
++  let epoch = 0;
++  const links = new Map<string, Grant>();
++  let rows: Grant[] = [];
++  let stamp = '';
++  let warning = '';
++  const proofs = new Map<string, string | undefined>();
++  const reset = () => { links.clear(); rows = []; epoch = next(); };
++  const revoke = () => {
++    reset();
++    try { store.clear(); warning = ''; }
++    catch { warning = '授权文件无法清除，请检查部署目录权限。'; }
++  };
++  function persist() {
++    try { store.save(stamp, rows); warning = ''; }
++    catch {
++      revoke();
++      warning = '授权保存失败，已停止自动换名。请检查部署目录权限。';
++    }
++  }
++  function suspend(target: string) {
++    const row = links.get(target);
++    if (!row) return;
++    row.pending = true;
++    links.delete(target);
++    epoch = next();
++  }
++  registry.onDutyInvalidated = target => {
++    proofs.delete(target);
++    if (links.has(target)) { suspend(target); persist(); }
++  };
++  const start = world.start.bind(world), stop = world.stop.bind(world);
++  world.start = async host => {
++    running = false;
++    reset();
++    try { await start(host); } catch (error) { revoke(); throw error; }
++    running = true;
++    if (!restore) return;
++    restore = false;
++    try {
++      const { rules, targets } = snapshot();
++      rows = store.load(stamp);
++      for (const row of rows) {
++        const found = targets.filter(t => proofs.get(t.id) === row.proof);
++        if (row.pending || found.length !== 1 || !rules.connections.some(c => c.id === row.simulation)) {
++          row.pending = true;
++        } else {
++          links.set(found[0].id, row);
++        }
++      }
++      if (rows.some(r => r.pending)) persist();
++    } catch {
++      revoke();
++      warning = '无法验证原授权，已停用。请重新确认映射。';
++    }
++  };
++  world.stop = async () => {
++    running = false;
++    if (registry.shuttingDown) reset(); else revoke();
++    await stop();
++  };
++  function snapshot(saved = false) {
++    const cfg = section();
++    if (!running || !active() ||
++        cfg?.enabled !== true || !Number.isSafeInteger(cfg.revision) || cfg.revision < 0)
++      throw Error('当班名牌未运行或不兼容');
++    const rules = parser.validate(cfg.rules);
++    const current = ruleStamp(cfg.revision, rules);
++    const conflict = stamp !== '' && stamp !== current && !saved;
++    if (conflict) epoch = next();
++    stamp = current;
++    const targets = registry.dutyTargets();
++    const valid = new Map<string, string>();
++    for (const t of targets) {
++      const proof = registry.dutyProof(t.name);
++      if (!proofs.has(t.id)) proofs.set(t.id, proof);
++      if (proof && proofs.get(t.id) === proof) valid.set(t.id, proof);
++    }
++    const prior = links.size;
++    for (const [target, row] of links) {
++      if (conflict || valid.get(target) !== row.proof || !rules.connections.some(c => c.id === row.simulation))
++        suspend(target);
++    }
++    // Commit the reconciled set together; a rule conflict suspends every affected row.
++    if ((saved || prior !== links.size) && rows.length) persist();
++    return { rules, revision: cfg.revision, targets, valid };
++  }
++  registry.duty = (token, target, model) => {
++    try {
++      let saved = pinned.get(token);
++      if (!saved) {
++        saved = { epoch };
++        pinned.set(token, saved);
++      } else if (saved.epoch !== epoch) return;
++      if (!links.size) return;
++      const { rules } = snapshot();
++      saved.resolve ??= parser.compile(rules);
++      const row = links.get(target);
++      if (row && !row.pending) return render(saved.resolve(row.simulation, model));
++    } catch { revoke(); }
++  };
++
++  const webUi = world.webUi!.bind(world);
++  world.webUi = language => {
++    const ui = webUi(language);
++    return { ...ui, async invoke(panel, method, args) {
++      if (method === 'save' && (!running || !active())) throw Error('旧面板已失效');
++      if (panel !== 'badges' || !['hostStatus', 'hostEnable', 'hostDisable'].includes(method)) {
++        const result = await ui.invoke!(panel, method, args);
++        if (method === 'save' && running && active()) {
++          try { snapshot(true); } catch { revoke(); }
++        }
++        return result;
++      }
++      if (!running || !active()) throw Error('旧面板已失效');
++      if (method === 'hostDisable') revoke();
++      let status: ReturnType<typeof snapshot>;
++      try { status = snapshot(); } catch (error) { revoke(); throw error; }
++      const { rules, revision, targets, valid } = status;
++      if (method === 'hostEnable') {
++        const [expected, serial, pairs] = args;
++        if (revision !== expected || serial !== epoch || !Array.isArray(pairs) || !pairs.length || pairs.length > targets.length)
++          throw Error('规则或授权状态已变化，请刷新后确认');
++        const confirmed = new Map<string, Grant>();
++        for (const pair of pairs) {
++          if (!Array.isArray(pair) || pair.length !== 2 || confirmed.has(pair[0]) ||
++              !valid.has(pair[0]) || !rules.connections.some(c => c.id === pair[1]))
++            throw Error('连接映射无效，请刷新后确认');
++          const t = targets.find(t => t.id === pair[0])!;
++          const proof = valid.get(t.id)!;
++          if ([...valid.values()].filter(p => p === proof).length !== 1) throw Error('连接标识冲突');
++          confirmed.set(t.id, { proof, label: t.name, simulation: pair[1], pending: false });
++        }
++        reset();
++        rows = [...confirmed.values()];
++        for (const [target, row] of confirmed) links.set(target, row);
++        persist();
++      }
++      return { protocol: 2, revision, epoch, targets, warning, unavailable: targets.filter(t => !valid.has(t.id)).map(t => t.id),
++        connections: rules.connections.map(({ id, label }) => ({ id, label })),
++        links: [...links].map(([target, row]) => [target, row.simulation]),
++        pending: rows.filter(row => row.pending).map(row => ({
++          label: row.label, simulation: row.simulation,
++          candidate: targets.find(t => valid.get(t.id) === row.proof)?.id,
++        })) };
++    } };
++  };
++}
+diff --git a/core/duty-store.ts b/core/duty-store.ts
+new file mode 100644
+--- /dev/null
++++ b/core/duty-store.ts
+@@ -0,0 +1,68 @@
++import { createHash, randomUUID } from 'node:crypto';
++import { lstatSync, readFileSync, rmSync } from 'node:fs';
++import { join } from 'node:path';
++import { writeSecretFile } from 'cortico/config-file.ts';
++
++export type Grant = { proof: string; label: string; simulation: string; pending: boolean };
++const hash = (s: string) => createHash('sha256').update(s).digest('hex');
++export const ruleStamp = (revision: number, rules: unknown) => hash(JSON.stringify([revision, rules]));
++
++/** The approval commits one exact file. A torn write or an old mapping file alone grants nothing. */
++export class DutyStore {
++  private readonly file: string;
++  private readonly approval: string;
++  constructor(private readonly root: string) {
++    this.file = join(root, 'duty-grants.json');
++    this.approval = join(root, 'duty-approval');
++  }
++  private scope() {
++    const s = lstatSync(this.root, { bigint: true });
++    if (!s.isDirectory() || !s.ino || !s.dev || !s.birthtimeNs) throw Error('部署标识不可用');
++    return hash([s.dev, s.ino, s.birthtimeNs].join(':'));
++  }
++  private commit(data: string) {
++    const s = lstatSync(this.file, { bigint: true });
++    return hash([s.dev, s.ino, s.birthtimeNs, s.ctimeNs, s.mtimeNs, data].join(':'));
++  }
++  clear() {
++    // Remove the commit first. A remaining draft is never automatically approved.
++    try { rmSync(this.approval, { force: true }); }
++    finally { rmSync(this.file, { force: true }); }
++  }
++  save(stamp: string, rows: Grant[]) {
++    if (!rows.length) return this.clear();
++    const data = JSON.stringify({ version: 1, scope: this.scope(), nonce: randomUUID(), stamp, rows });
++    if (rows.length > 256 || Buffer.byteLength(data) > 131072) throw Error('映射过多');
++    writeSecretFile(this.file, data);
++    writeSecretFile(this.approval, this.commit(data));
++  }
++  load(stamp: string): Grant[] {
++    let data: string;
++    try {
++      const s = lstatSync(this.file);
++      if (!s.isFile() || s.nlink !== 1 || s.size > 131072) throw Error('授权文件异常');
++      data = readFileSync(this.file, 'utf8');
++    } catch (error) {
++      if ((error as NodeJS.ErrnoException).code === 'ENOENT') return [];
++      throw error;
++    }
++    const doc = JSON.parse(data);
++    if (doc?.version !== 1 || !Array.isArray(doc.rows) || doc.rows.length > 256 ||
++        typeof doc.nonce !== 'string' || doc.scope !== this.scope()) throw Error('授权版本或部署不匹配');
++    const seen = new Set<string>();
++    let approved = false;
++    try {
++      const s = lstatSync(this.approval);
++      approved = s.isFile() && s.nlink === 1 && s.size === 64 && doc.stamp === stamp &&
++        readFileSync(this.approval, 'utf8') === this.commit(data);
++    } catch { /* missing commit: confirmation required */ }
++    return doc.rows.map((row: Grant) => {
++      if (!row || typeof row.proof !== 'string' || !/^[a-f0-9]{64}$/.test(row.proof) || seen.has(row.proof)
++        || typeof row.label !== 'string' || !/^[A-Za-z0-9][A-Za-z0-9_-]*$/.test(row.label)
++        || typeof row.simulation !== 'string' || !/^[a-zA-Z0-9_-]{1,64}$/.test(row.simulation)
++        || typeof row.pending !== 'boolean') throw Error('授权记录异常');
++      seen.add(row.proof);
++      return { proof: row.proof, label: row.label, simulation: row.simulation, pending: row.pending || !approved };
++    });
++  }
++}
+diff --git a/console/advanced/console-pages/loader.ts b/console/advanced/console-pages/loader.ts
+--- a/console/advanced/console-pages/loader.ts
++++ b/console/advanced/console-pages/loader.ts
+@@ -12,6 +12,7 @@
+ } from '../../base/protocol.ts';
+ import type { WebUiAssetEntry } from 'cortico/web/shared/webui-protocol.ts';
+ import { S } from './strings.ts';
++import { withDutyControls } from './duty.ts';
+ 
+ export interface StyleLink {
+   rel: string;
+@@ -128,6 +129,6 @@
+     if (!panel || typeof panel.mount !== 'function') {
+       throw new PanelBundleError(pageId, S.badPanelImpl(pageId, panelId));
+     }
+-    return panel;
++    return pageId === 'world:duty-badge' && panelId === 'badges' ? withDutyControls(panel) : panel;
+   }
+ }
+diff --git a/console/advanced/console-pages/duty.ts b/console/advanced/console-pages/duty.ts
+new file mode 100644
+--- /dev/null
++++ b/console/advanced/console-pages/duty.ts
+@@ -0,0 +1,90 @@
++import type { WebUiPanel } from '../../base/protocol.ts';
++
++interface Status {
++  protocol: number;
++  revision: number;
++  epoch: number;
++  targets: { id: string; name: string; model: string | null }[];
++  connections: { id: string; label: string }[];
++  links: [string, string][];
++  pending: { label: string; simulation: string; candidate?: string }[];
++  warning: string;
++  unavailable: string[];
++}
++
++export function withDutyControls(panel: WebUiPanel): WebUiPanel {
++  return { async mount(ctx) {
++    const box = document.createElement('section');
++    box.className = 'db-world';
++    ctx.root.append(box);
++    let serial = 0;
++    const button = (title: string, run: () => void) => {
++      const b = document.createElement('button');
++      b.type = 'button';
++      b.textContent = title;
++      b.onclick = run;
++      return b;
++    };
++    const refresh = async (method = 'hostStatus', args: unknown[] = []) => {
++      const current = ++serial;
++      box.inert = true;
++      try {
++        const s = await ctx.invoke<Status>(method, args);
++        if (current !== serial || ctx.signal.aborted) return;
++        if (s.protocol !== 2) throw Error();
++        const links = new Map(s.links);
++        const heading = document.createElement('strong');
++        heading.textContent = `宿主自动换名 · ${links.size ? `已启用 ${links.size} 条连接` : '关闭'} · 已保存修订 ${s.revision}`;
++        const detail = document.createElement('p');
++        detail.textContent = '重启后仅恢复验证通过的连接。保存规则会影响后续请求。确认时将用当前选择替换全部映射。';
++        box.replaceChildren(heading, detail);
++        if (s.warning) box.append(s.warning);
++        for (const item of s.pending) {
++          const p = document.createElement('p');
++          p.className = 'db-banner';
++          const simulation = s.connections.find(c => c.id === item.simulation);
++          const candidate = s.targets.find(t => t.id === item.candidate);
++          p.textContent = `待确认（未生效）：原连接 ${item.label} → ${simulation?.label ?? '已删除的模拟连接'}。` +
++            (candidate && simulation ? `已核对 ${candidate.name}，请确认。` : '请重新选择关联。');
++          box.append(p);
++        }
++        const choices = s.targets.map(t => {
++          const label = document.createElement('label');
++          label.className = 'db-row';
++          const select = document.createElement('select');
++          select.add(new Option('不关联', ''));
++          for (const c of s.connections) select.add(new Option(c.label, c.id));
++          const suggested = s.pending.find(item => item.candidate === t.id)?.simulation;
++          select.value = links.get(t.id) ?? suggested ?? '';
++          select.disabled = s.unavailable.includes(t.id);
++          label.append(`${t.name}（${t.model ?? '未选模型'}）使用模拟连接：`, select);
++          if (select.disabled) label.append('标识不可验证，请重新加载连接。');
++          box.append(label);
++          return { id: t.id, select };
++        });
++        const actions = document.createElement('div');
++        actions.className = 'db-row';
++        const notice = document.createElement('div');
++        notice.setAttribute('role', 'status');
++        actions.append(button('确认映射并启用', () => {
++          const pairs = choices.filter(c => c.select.value).map(c => [c.id, c.select.value]);
++          if (!pairs.length) { notice.textContent = '请先选择要关联的模拟连接。'; return; }
++          void refresh('hostEnable', [s.revision, s.epoch, pairs]);
++        }), button('关闭并清除映射', () => void refresh('hostDisable')), button('刷新状态', () => void refresh()));
++        box.append(actions, notice);
++        const banner = ctx.root.querySelector('.db-top .db-banner');
++        if (banner) banner.textContent = '下方为模拟规则草稿。已保存规则按上方宿主映射执行。';
++      } catch {
++        if (current === serial) box.replaceChildren('宿主状态未确认，请刷新核对。', button('刷新状态', () => void refresh()),
++          button('关闭并清除映射', () => void refresh('hostDisable')));
++      } finally { if (current === serial) box.inert = false; }
++    };
++    const result = await panel.mount({ ...ctx, async invoke<T>(method: string, args?: unknown[]) {
++      const value = await ctx.invoke<T>(method, args);
++      if (method === 'save') await refresh();
++      return value;
++    } });
++    await refresh();
++    return result;
++  } };
++}

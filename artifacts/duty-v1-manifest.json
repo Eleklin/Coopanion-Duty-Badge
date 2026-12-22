@@ -1,0 +1,62 @@
+{
+  "coopanion": {
+    "commit": "d24a554b89ce1a5509cc1782e1e059a7ceadc67a",
+    "patch": "b3b8113c3590b16267fe2361a0d58b7cb3c2038d6276a6776040541ea907fa81",
+    "files": {
+      "core/companion.ts": {
+        "before": "ef83dcaab4fd92002ad8844826d81a8b9db6bec1d22ae962787bb506d5b69c8b",
+        "after": "60dd51e5b841e37fd68bf7373ce72b04e61662b2f933e9504e88b7e04da78eea"
+      },
+      "core/duty.ts": {
+        "before": null,
+        "after": "ee178bdc34c2ae9060c5ff10e1bb82b438766766711212e2196fca18b787ca90"
+      },
+      "core/duty-store.ts": {
+        "before": null,
+        "after": "70af62e82273f49ed9ab44246f485842566a9b49f36eacaaaf69af7b5d8483ba"
+      },
+      "console/advanced/console-pages/loader.ts": {
+        "before": "4c8efe97492625bb2f9260b20a416a89c3e06739411c833426c1135d73411d74",
+        "after": "02bdd7be9141b50a0857733830181ce79af328406c8d401d4914137c2d92516f"
+      },
+      "console/advanced/console-pages/duty.ts": {
+        "before": null,
+        "after": "903dedebfd17fc102c21b0663a41a5d6d95f2fdacb2c1178a0e840dc11856c32"
+      }
+    }
+  },
+  "cortico": {
+    "commit": "70d4be946119ba896eead05bf225c64e4948c9f6",
+    "patch": "0817d027578e56da14987700cb05c221873f3d233ea2a0562194639b3518db1f",
+    "files": {
+      "src/providers/registry.ts": {
+        "before": "dd077dc537bb11dfae7fcf4e29d2f1dabb681a13fe932387f5d24895fa253186",
+        "after": "8e4ed7ee750da23c16d1ba4b3901e321608b1e13d6f89b5111abb9e2a6db87f0"
+      },
+      "src/providers/webui/hub.ts": {
+        "before": "4487a8429d149585e0ec80555ec8a0a705dfa0ac97f54fac27c5a749aacd1c1a",
+        "after": "2491a895eab72ffac9aeb4ba08191ee4c4b3ed9d97f4ba7fc6236919c25df161"
+      },
+      "src/core/core.ts": {
+        "before": "09ba602bac6e703418e1a6d83f322104d41489308d9f498b5992f453c1e0af98",
+        "after": "766a2d5059d9ead5a0f1fee2d2b451297f0b66ca4de02e0a85d2cac36c9b949d"
+      },
+      "src/core/generation.ts": {
+        "before": "7e5484decc19956065aef72aebba330c619a6f9ebd3f57af96743e00cd5662b1",
+        "after": "286abfd918891a84f563a5b1c18031793f2c229fa9f1b8adaf85d2491000df94"
+      },
+      "src/core/loop.ts": {
+        "before": "53220998539b5fa54f7b63f58aaddf8eec0528ebc461d3a5f1974e9c6db825e1",
+        "after": "03781ea0943b38a5b7e70a564df71a2b464bba1bdac0f5528e2e5bf7b2f2c508"
+      },
+      "src/core/fork.ts": {
+        "before": "ed32e8a668ff4ff31bfef9b13d2ad884c1b742663856bfa2d09c070487127258",
+        "after": "0e8de78ca4b5cd87ddfc67415dc18169389bdff02395befe1f2ef06037c95826"
+      },
+      "src/providers/transport/attachment-fallback.ts": {
+        "before": "26becaf3007feddf229de5dff5c0f52826827ffa20fb59a3fe20b7b3b2b2d195",
+        "after": "b030fbd34b6c258ef139bae951b25660b0961cc86f018b30da01ad6951e4308c"
+      }
+    }
+  }
+}

@@ -1,0 +1,11 @@
+--- a/core/duty.ts
++++ b/core/duty.ts
+@@ -28,7 +28,7 @@
+   const index = set.worlds.findIndex(w => w.id === id);
+   const definition = set.worlds[index];
+   const record = set.records.find(r => r.loaded && r.kind === 'world' && r.worldId === id);
+-  const compatible = () => record?.name === pkg && record.loaded && record.version === '0.1.0'
++  const compatible = () => record?.name === pkg && record.loaded && (record.version === '0.1.0' || record.version === '0.1.1' || record.version === '0.1.2')
+     && set.records.includes(record) && record.kind === 'world' && record.worldId === id
+     && record.api === 6 && !record.previousContract && set.worldOwners[id] === pkg;
+   if (!definition || !compatible()) return;

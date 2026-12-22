@@ -1,0 +1,13 @@
+/stock/
+/host/
+/market/*.tgz
+/market/compat-r2/
+/g4/base/
+/g4/fixture/
+/g4/generated*/
+*.exe
+*.dll
+*.7z
+*.gz
+*.log
+/artifacts/latest.yml

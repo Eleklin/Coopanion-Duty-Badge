@@ -1,0 +1,31 @@
+.db-world{--db-edge:color-mix(in srgb,currentColor 17%,transparent);--db-accent:#11795f;font:inherit;color:inherit;overflow-wrap:anywhere;max-width:1040px;margin:auto;container-type:inline-size}
+.db-world *{box-sizing:border-box}
+.db-world .db-banner{background:#fff1ce;color:#674409;padding:12px 15px;border-radius:10px;font-weight:650;border:1px solid #efcf83}
+.db-world .db-row,.db-world label{display:flex;align-items:center;flex-wrap:wrap;gap:8px}
+.db-world .db-row{margin:9px 0}
+.db-world .db-grow{flex:1}
+.db-world .db-grid{display:grid;grid-template-columns:1fr 1.2fr;gap:12px}
+.db-world section{border:1px solid var(--db-edge);border-radius:12px;padding:15px;min-width:0;margin-bottom:12px}
+.db-world h3{font-size:15px;font-weight:650;margin:0 0 10px}
+.db-world small{font-size:12px;opacity:.8}
+.db-world :is(input,select,textarea,button){font:inherit;color:inherit;background:transparent;border:1px solid var(--db-edge);border-radius:8px;padding:7px 10px;min-width:0;max-width:100%}
+.db-world :is(input:not([type=checkbox]),select){flex:1 1 90px}
+.db-world option{background:Canvas;color:CanvasText}
+.db-world textarea{width:100%;min-height:100px;margin-top:10px;font:13px monospace}
+.db-world button,.db-world label{cursor:pointer}
+.db-world button:hover{background:color-mix(in srgb,currentColor 9%,transparent)}
+.db-world button.db-primary{background:var(--db-accent);color:white}
+.db-world button:disabled{opacity:.45;cursor:default}
+.db-world .db-target{display:grid;grid-template-columns:minmax(0,1fr) minmax(66px,auto) 115px auto;gap:10px;align-items:center;border-top:1px solid var(--db-edge);padding:9px 0;margin-top:6px}
+.db-world .db-target label{flex-wrap:nowrap}
+.db-world .db-target strong{max-width:140px}
+.db-world .db-target:has(:checked){background:#38ad9314}
+.db-world .db-parent{font-weight:650}
+.db-world .db-child{padding-left:18px}
+.db-world input[type=checkbox]{flex:none;width:16px;height:16px;accent-color:var(--db-accent)}
+.db-world .db-name{border-radius:6px;background:#21b58e24;padding:4px 8px}
+.db-world .db-message:not(:empty){padding:10px 12px;background:#21b58e1a;border-radius:9px;margin-bottom:10px;max-height:220px;overflow:auto}
+.db-world .db-error:not(:empty){background:#e57f421f;border:1px solid #df8445}
+.db-world .db-question{max-height:125px;overflow:auto}
+.db-world .db-empty{text-align:center;opacity:.72;margin:22px 0}
+@container (width < 650px){.db-world .db-grid{grid-template-columns:1fr}.db-world .db-target{grid-template-columns:minmax(0,1fr) auto auto}.db-world .db-target small{grid-row:2;grid-column:1/3}}

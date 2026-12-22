@@ -1,0 +1,251 @@
+diff --git a/src/providers/registry.ts b/src/providers/registry.ts
+--- a/src/providers/registry.ts
++++ b/src/providers/registry.ts
+@@ -1,11 +1,11 @@
+-import { existsSync, readdirSync, readFileSync } from 'node:fs';
++import { existsSync, readdirSync, readFileSync, lstatSync } from 'node:fs';
+ import { join } from 'node:path';
+ import { URL, fileURLToPath, pathToFileURL } from 'node:url';
+ import type { LLMProviderEntry } from '../core/types.ts';
+ import type { BaseProvider, ProviderHostBase, ProviderInstance, ProviderModule } from './base.ts';
+ import { AttachmentFallback } from './transport/attachment-fallback.ts';
+ import { quotePrices } from './pricebook.ts';
+-import { createHash } from 'node:crypto';
++import { createHash, randomUUID } from 'node:crypto';
+ import { secretReader } from '../core/secrets.ts';
+ import type { ResponseClient } from '../core/generation.ts';
+ 
+@@ -65,6 +65,35 @@
+ }
+ 
+ export class ProviderRegistry {
++  shuttingDown = false;
++  onDutyInvalidated?: (id: string) => void;
++  /** Host-only continuity evidence. Never open provider files or follow links. */
++  dutyProof(name: string): string | undefined {
++    if (!/^[A-Za-z0-9][A-Za-z0-9_-]*$/.test(name) || !Object.hasOwn(this.entries(), name)
++      || this.entries()[name].kind !== 'coo') return;
++    try {
++      const dir = join(this.host.stateRoot, name);
++      const folder = lstatSync(dir, { bigint: true });
++      if (!folder.isDirectory() || !folder.dev || !folder.ino || !folder.birthtimeNs) return;
++      const file = lstatSync(join(dir, 'config.json'), { bigint: true });
++      if (!file.isFile() || file.nlink !== 1n || !file.ino || !file.birthtimeNs || file.dev !== folder.dev) return;
++      return createHash('sha256').update([folder.dev, folder.ino, folder.birthtimeNs,
++        file.ino, file.birthtimeNs, file.ctimeNs, file.mtimeNs, file.size].join(':')).digest('hex');
++    } catch { return; }
++  }
++  private readonly connectionIds = new Map<string, string>();
++  private connectionId(name: string): string {
++    const id = this.connectionIds.get(name) ?? randomUUID();
++    this.connectionIds.set(name, id);
++    return id;
++  }
++
++  /** No resolve, readiness, disk or credential lookup. IDs expire on invalidation. */
++  dutyTargets() {
++    return Object.entries(this.entries()).flatMap(([name, entry]) => entry.kind === 'coo'
++      ? [{ id: this.connectionId(name), name, model: entry.spec?.model ?? null }] : []);
++  }
++  duty?: (token: object, id: string, model: string) => string | undefined;
+   private readonly instances = new Map<string, { key: string; value: ProviderInstance }>();
+   private readonly resources = new Map<string, unknown>();
+   /** Resources survive invalidation. Keep the latest owner of each module's endpoint until shutdown. */
+@@ -110,6 +139,8 @@
+     const key = JSON.stringify([transportEntry, fingerprint]);
+     const previous = this.instances.get(name);
+     if (previous?.key === key) return previous.value;
++    // A rebuilt transport can no longer vouch for the previous connection.
++    if (previous) this.dropDuty(name);
+     // 按端点名分岔的两样在这里填:模块自己的目录,与只读那个目录的密钥链。
+     const { stateRoot: _stateRoot, ...base } = this.host;
+     const stored = secretReader(envFile);
+@@ -137,15 +168,27 @@
+     const entry = module.normalize?.(structuredClone(raw)) ?? structuredClone(raw);
+     const instance = this.resolve(name);
+     const target = this.attachmentFallback(instance, module, entry);
++    const id = entry.kind === 'coo' ? this.connectionId(name) : undefined;
+     const domain = () =>
+       createHash('sha256')
+         .update(JSON.stringify([entry.kind, entry.baseUrl, instance.compatibilityKey?.() ?? null]))
+         .digest('hex');
+     const client: ResponseClient = {
+       bind: () => client,
+-      respond: (request, options) =>
+-        target.respond(request, {
++      respond: (request, { generationToken, transientSystem: _unused, ...options } = {}) => {
++        const model = request.model ?? options.nativeSpec?.model;
++        const hint = id && model && generationToken && !options.diagnostic && this.duty
++          ? () => {
++            if (this.connectionIds.get(name) !== id) return;
++            const text = this.duty?.(generationToken, id, model);
++            if (!text) return;
++            // Coo 0.4.0 keys: [vendor, name, protocol?]. Never send a late system item to Claude.
++            const key = instance.compatibilityKey?.();
++            return { text, leading: Array.isArray(key) && key[2] === 'anthropic' };
++          } : undefined;
++        return target.respond(request, {
+           ...options,
++          ...(hint ? { transientSystem: hint } : {}),
+           maxRetryAfterMs: entry.maxRetryAfterMs ?? undefined,
+           quote: (at) => quotePrices(entry, request, at, module.prices?.(entry, request, at) ?? []),
+           origin: {
+@@ -154,7 +197,8 @@
+             model: request.model ?? '',
+             compatibilityDomain: domain(),
+           },
+-        }),
++        });
++      },
+     };
+     return client;
+   }
+@@ -176,8 +220,15 @@
+     return fallback;
+   }
+ 
++  private dropDuty(name: string): void {
++    const id = this.connectionIds.get(name);
++    this.connectionIds.delete(name);
++    if (id) this.onDutyInvalidated?.(id);
++  }
++
+   /** Drop the cached instance so the next resolve rebuilds it; `host.resource` objects survive. */
+-  invalidate(name: string): void {
++  invalidate(name: string, initialUnchanged = false): void {
++    if (!initialUnchanged) this.dropDuty(name);
+     this.instances.delete(name);
+   }
+ 
+diff --git a/src/providers/webui/hub.ts b/src/providers/webui/hub.ts
+--- a/src/providers/webui/hub.ts
++++ b/src/providers/webui/hub.ts
+@@ -57,7 +57,9 @@
+     }
+     for (const name of new Set([...Object.keys(entries), ...Object.keys(this.config.providers)])) {
+       const revision = entries[name] ? this.revision(name) : '';
+-      if (JSON.stringify(entries[name]) !== JSON.stringify(this.config.providers[name]) || this.revisions.get(name) !== revision) this.registry.invalidate(name);
++      const changed = JSON.stringify(entries[name]) !== JSON.stringify(this.config.providers[name]);
++      if (changed || this.revisions.get(name) !== revision)
++        this.registry.invalidate(name, !changed && !this.revisions.has(name));
+       this.revisions.set(name, revision);
+     }
+     this.config.providers = entries;
+diff --git a/src/core/core.ts b/src/core/core.ts
+--- a/src/core/core.ts
++++ b/src/core/core.ts
+@@ -768,6 +768,7 @@
+ 
+   /** 先终止主循环，再并发停止 World；各步骤有独立期限，失败写入返回结果。 */
+   async stop(): Promise<WorldStopFailure[]> {
++    this.providers.shuttingDown = true;
+     this.started = false;
+     this.loop.stop();
+     this.timers.stop();
+diff --git a/src/core/generation.ts b/src/core/generation.ts
+--- a/src/core/generation.ts
++++ b/src/core/generation.ts
+@@ -64,6 +64,9 @@
+   charges: Charge[];
+ }
+ export interface GenerateOptions {
++  /** Host only. One token per logical generation, including its resubmits. */
++  generationToken?: object;
++  transientSystem?: () => { text: string; leading: boolean } | undefined;
+   signal?: AbortSignal;
+   /** The longest an upstream `Retry-After` is waited before the next attempt; a longer one is waited this long. Absent: the header is waited out. */
+   maxRetryAfterMs?: number;
+diff --git a/src/core/loop.ts b/src/core/loop.ts
+--- a/src/core/loop.ts
++++ b/src/core/loop.ts
+@@ -1193,6 +1193,7 @@
+     const resubmit = this.d.resubmit ?? DEFAULT_RESUBMIT;
+     let consecutiveFailures = 0;
+     let resubmits = 0;
++    let retryToken: object | undefined;
+ 
+     for (let round = 1; ; round++) {
+       if (!this.active(generation)) return;
+@@ -1295,12 +1296,15 @@
+       const outbound = this.outboundMessages();
+       const sources = this.inputSources();
+       const usage = { prefixHash: prefixFingerprint(outbound), sources };
++      const generationToken = retryToken ?? {};
++      retryToken = undefined;
+       try {
+         // role 仅用于故障分类，不写入请求体。
+         const llmStart = Date.now();
+         let res: Awaited<ReturnType<typeof llm.respond>>;
+         try {
+           res = await llm.respond(responseRequest(spec, outbound, schemas), {
++            generationToken,
+             context: outbound, nativeSpec: spec, onEvent,
+             role: decl.id,
+             sessionId: this.mainTrack?.id,
+@@ -1408,6 +1412,7 @@
+         const retryable = e instanceof GenerationError && (e.status === 0 || e.status === 429 || e.status >= 500);
+         if (retryable && consecutiveFailures <= resubmit.maxConsecutive && resubmits < resubmit.maxPerBatch && round < caps.hard) {
+           resubmits++;
++          retryToken = generationToken;
+           const delayMs = resubmit.backoffMs[Math.min(consecutiveFailures, resubmit.backoffMs.length) - 1] ?? 0;
+           log.warn('LLM 调用失败，退避后在本批内重试', { ...detail, resubmits, delayMs });
+           noteRound('failed', { resubmit: true, delayMs });
+diff --git a/src/core/fork.ts b/src/core/fork.ts
+--- a/src/core/fork.ts
++++ b/src/core/fork.ts
+@@ -49,6 +49,7 @@
+     let generated;
+     try {
+       generated = await llm.respond(responseRequest(spec, messages, schemas), {
++        generationToken: {},
+         role: id, sessionId: opts.track?.id, context: messages, nativeSpec: spec,
+         onEvent: event => {
+           if (event.type === 'response.created') draft = new ResponseAccumulator();
+diff --git a/src/providers/transport/attachment-fallback.ts b/src/providers/transport/attachment-fallback.ts
+--- a/src/providers/transport/attachment-fallback.ts
++++ b/src/providers/transport/attachment-fallback.ts
+@@ -16,6 +16,8 @@
+ import type { Request } from '../../protocol/open-responses/index.ts';
+ import type { Logger } from '../../core/types.ts';
+ import type { CompatMediaOptions } from './history.ts';
++import { requestContext } from './native-input.ts';
++import { message } from '../../protocol/open-responses/context.ts';
+ 
+ /** Statuses of a request the service will not take as written. */
+ const REFUSED: ReadonlySet<number> = new Set([400, 413]);
+@@ -35,6 +37,18 @@
+ export const attachmentLeftOut = (handle: string): string =>
+   `[${handle} left out: the model service rejected the request that carried this attachment]`;
+ 
++function forSend(request: Request, options: GenerateOptions): GenerateOptions {
++  if (!options.transientSystem) return options;
++  const { transientSystem, ...clean } = options;
++  const hint = !clean.diagnostic && transientSystem();
++  if (!hint) return clean;
++  const context = [...requestContext(request, clean)];
++  const first = hint.leading ? context.findIndex(({ item }) =>
++    item.type !== 'message' || (item.role !== 'system' && item.role !== 'developer')) : -1;
++  context.splice(first < 0 ? context.length : first, 0, message('system', hint.text));
++  return { ...clean, context };
++}
++
+ export class AttachmentFallback extends BaseProvider {
+   /** Attachments whose request was accepted only without them. */
+   private readonly refused = new Set<string>();
+@@ -46,14 +60,14 @@
+   async respond(request: Request, options: GenerateOptions = {}): Promise<Generation> {
+     const context = options.context && withoutAttachments(options.context, this.refused);
+     try {
+-      return await this.inner.respond(request, context ? { ...options, context } : options);
++      return await this.inner.respond(request, forSend(request, context ? { ...options, context } : options));
+     } catch (error) {
+       if (!context || options.diagnostic || options.signal?.aborted || !(error instanceof GenerationError) || !this.retried(error)) throw error;
+       const sent = this.sentAttachments(context);
+       if (!sent.size) throw error;
+       let generation: Generation;
+       try {
+-        generation = await this.inner.respond(request, { ...options, context: withoutAttachments(context, sent) });
++        generation = await this.inner.respond(request, forSend(request, { ...options, context: withoutAttachments(context, sent) }));
+       } catch (retry) {
+         if (!(retry instanceof GenerationError)) throw retry;
+         throw new GenerationError(retry.message, [...error.attempts, ...retry.attempts], retry.partial, retry.origin, retry.status, retry.body, { cause: retry.cause, requestBytes: retry.requestBytes });

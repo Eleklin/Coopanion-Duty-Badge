@@ -1,0 +1,37 @@
+{
+  "name": "cortico-world-duty-badge",
+  "version": "0.1.2",
+  "type": "module",
+  "description": "一体双魂？也可能是全公司轮班！给不同模型发张工牌，看看今天是谁当班。支持名牌配置、模拟预览与规则导入导出。",
+  "keywords": [
+    "cortico-world"
+  ],
+  "main": "./index.js",
+  "exports": {
+    ".": "./index.js",
+    "./rules": "./rules.js"
+  },
+  "files": [
+    "index.js",
+    "rules.js",
+    "panel.js",
+    "describe.json",
+    "CHANGELOG.md",
+    "vectors.json",
+    "dist",
+    "RULES.md",
+    "README.md"
+  ],
+  "cortico": {
+    "kind": "world",
+    "api": 6,
+    "displayName": "当班名牌",
+    "webUiClient": "dist/webui.js",
+    "webUiStyle": "dist/webui.css",
+    "describe": "describe.json"
+  },
+  "publishConfig": {
+    "access": "public",
+    "registry": "https://registry.npmjs.org/"
+  }
+}

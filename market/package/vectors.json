@@ -1,0 +1,34 @@
+{
+  "rules": {
+    "version": 1,
+    "scope": "simulation",
+    "badges": [{"id":"sun","name":"曦曦"},{"id":"sea","name":"汐汐"},{"id":"mist","name":"小岚"}],
+    "connections": [
+      {"id":"a","label":"模拟直连","models":["alpha","beta/v2.1"]},
+      {"id":"b","label":"模拟中转","models":["alpha","beta/v2.1"]},
+      {"id":"c","label":"模拟备用","models":["alpha"]},
+      {"id":"d","label":"空白连接","models":[]}
+    ],
+    "bindings": [
+      {"connectionId":"a","model":null,"badgeId":"sun"},
+      {"connectionId":"b","model":null,"badgeId":"sun"},
+      {"connectionId":"a","model":"alpha","badgeId":"sea"},
+      {"connectionId":"b","model":"alpha","badgeId":null},
+      {"connectionId":"c","model":null,"badgeId":null},
+      {"connectionId":"c","model":"alpha","badgeId":"mist"}
+    ]
+  },
+  "cases": [
+    ["a",null,"曦曦","connection"],
+    ["b",null,"曦曦","connection"],
+    ["a","alpha","汐汐","model"],
+    ["b","alpha",null,"explicit-none"],
+    ["a","ALPHA","曦曦","connection"],
+    ["b","beta/v2.1","曦曦","connection"],
+    ["c","alpha","小岚","model"],
+    ["c","other",null,"explicit-none"],
+    ["d",null,null,"unbound"],
+    ["missing","alpha",null,"unbound"],
+    ["a","alpha","汐汐","model"]
+  ]
+}
