@@ -1,0 +1,15 @@
+{
+  "version": 1,
+  "scope": "simulation",
+  "badges": [{"id":"sun","name":"朝阳"},{"id":"mist","name":"小岚"}],
+  "connections": [
+    {"id":"a","label":"日班","models":["alpha","beta"]},
+    {"id":"b","label":"夜班","models":["alpha","beta"]}
+  ],
+  "bindings": [
+    {"connectionId":"a","model":null,"badgeId":"sun"},
+    {"connectionId":"a","model":"beta","badgeId":"mist"},
+    {"connectionId":"b","model":null,"badgeId":"mist"},
+    {"connectionId":"b","model":"beta","badgeId":null}
+  ]
+}
