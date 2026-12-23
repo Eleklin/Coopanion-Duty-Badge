@@ -20,6 +20,24 @@
 
 两个版本均为第三方项目。第一次来，建议先试市场版。下面的「日班」「夜班」是模拟连接的名字，换班依据是连接和模型，没有定时器。
 
+## 🤖 让 AI 助手帮你安装
+
+想给 Coo 招几位轮班同事？把下面整段发给 **Coo、OpenCode、Claude Code、Codex、Cursor、Trae** 或其他 AI 助手。能代办哪些步骤，取决于助手在你电脑上的实际权限。
+
+```text
+请帮我安装 Coopanion「当班名牌」完整功能。请先阅读：
+https://github.com/Eleklin/Coopanion-Duty-Badge/blob/main/INSTALL-WITH-AI.md
+先只读检查版本、旧补丁和权限，判断桌宠退出后你能否继续工作。已有旧补丁时先别更新扩展。
+按指南协助下载、校验、构建、备份、安装和验收。下载构建、备份、退出、修改安装或删除备份前，
+分别说明影响并等我确认。若你会随桌宠退出，请提前给我离线清单。
+保留原设置、记忆和聊天。不要索要密钥或私人文件。遇到安全警告或版本不符请停止。
+打不开指南或不能操作时，请告诉我卡在哪里，一次指导我做一步。
+```
+
+**用 Coo？** 请把[安装指南](INSTALL-WITH-AI.md)留在外部浏览器中，退出桌宠后照清单操作。**用本机外部助手？** 如果它能独立运行，可以在你确认后接着安装和验收。完整补丁仅适用于 GitHub 版 Coopanion 0.2.30 Windows x64 安装版。只想试排班？直接看下一节。
+
+已有补丁：[安全卸载](UNINSTALL-WITH-AI.md) · 安装卡住：[按提示排查](TROUBLESHOOTING.md)
+
 ## 第一次试用：给两个模型排班
 
 1. 打开 Coopanion 的 **World 扩展 → 扩展市场**，搜索「当班名牌」，核对包名 [`cortico-world-duty-badge`](https://www.npmjs.com/package/cortico-world-duty-badge)。安装后启用，进入 **名牌设置**。
