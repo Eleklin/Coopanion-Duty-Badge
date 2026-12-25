@@ -1,3 +1,15 @@
+**0.5.0 · 独立人格**　[下载配套补丁源码](https://github.com/Eleklin/Coopanion-Duty-Badge/raw/refs/heads/main/DutyBadge-050-source.zip) · [发行说明](RELEASE-NOTES.md) · [安装指南](INSTALL-WITH-AI.md) · [停用与回退](UNINSTALL-WITH-AI.md) · [常见问题](TROUBLESHOOTING.md)
+
+> **已安装 B3 或更早补丁？先备份，完全退出，用原配工具卸载，再装 0.5.0 补丁，最后更新扩展。** 若市场尚未显示 0.5.0，请等待同步完成再升级，保留当前配套版本。只使用模拟排班的用户可直接更新市场扩展。
+
+源码 ZIP 的 SHA-256：`ef1f6175f9ec07d787958789a9c1b2fd48b29dc7d8a400034b3597f71c54f9bc`。仅支持 GitHub Coopanion 0.2.30 Windows x64 安装版、本地 NTFS。第三方工具，无官方背书。请核验来源，遇到系统安全警告请停止。
+
+请按 [0.5.0 构建指南](INSTALL-WITH-AI.md) 操作。
+
+---
+
+以下为旧版参考，旧版命令不适用 0.5.0。
+
 # R2 构建与核对
 
 仅在短路径、无用户数据的 Windows x64 测试目录操作。需要 Git、Node 22.23.5、pnpm 11.28.6、Python 3.13、.NET Framework 4.8 的 x64 C# 编译器与可读 NSIS 的可信 7-Zip。所有命令从本目录运行，遇错停止。保留 LF，勿让 Git 改写换行。
